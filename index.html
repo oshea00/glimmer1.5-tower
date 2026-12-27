@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tower Defense</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1119;color:#dbe4ee;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;padding:16px}
+.wrap{max-width:1640px;margin:0 auto}
+header{display:flex;align-items:center;gap:22px;flex-wrap:wrap;background:#1b2634;border:1px solid #2b3a4d;border-radius:14px;padding:16px 22px}
+h1{margin:0;font-size:22px;letter-spacing:3px;color:#f2c94c}
+.stat{font-size:17px;color:#93a3b5}.stat b{color:#fff;margin-left:4px}
+.spacer{flex:1}
+button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid #33465c;background:#2a3a4f;color:#fff;padding:11px 20px;font-weight:600}
+button:disabled{opacity:.55;cursor:default}
+#waveBtn{background:#2e6b3d;border-color:#2e6b3d;min-width:190px}
+#waveBtn:hover:not(:disabled){background:#358047}
+main{display:grid;grid-template-columns:minmax(0,1fr) 370px;gap:16px;margin-top:16px}
+.boardWrap{background:#1b2634;border:1px solid #2b3a4d;border-radius:14px;padding:10px}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#141c28;cursor:crosshair}
+aside{background:#1b2634;border:1px solid #2b3a4d;border-radius:14px;padding:18px}
+h2{font-size:15px;letter-spacing:2px;color:#93a3b5;margin:4px 0 12px}
+.card{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#222f42;border:1px solid #33465c;padding:13px 15px;margin-bottom:12px;border-radius:11px}
+.card:hover{border-color:#4a607e}
+.card.selected{border-color:#f2c94c;box-shadow:0 0 0 1px #f2c94c}
+.card.unaffordable{opacity:.45}
+.dot{width:16px;height:16px;border-radius:50%;flex:none}
+.card .nm{font-weight:700;color:#fff;font-size:17px}
+.card .ds{color:#93a3b5;font-size:14px}
+.card .pr{margin-left:auto;color:#f2c94c;font-weight:700;font-size:17px}
+.panel{background:#222f42;border:1px solid #33465c;border-radius:11px;padding:16px;min-height:190px;color:#93a3b5;line-height:1.45}
+.panel h3{margin:0 0 10px;color:#f5a623;font-size:20px}
+.row{display:flex;justify-content:space-between;padding:3px 0}
+.row b{color:#fff}
+.action{width:100%;margin-top:12px;background:#2a3a4f}
+#sellBtn{background:#5c2a33;border-color:#5c2a33}
+.note{color:#93a3b5;line-height:1.55;font-size:15px;margin-top:16px}
+#overlay{position:fixed;inset:0;background:rgba(4,8,14,.72);display:none;align-items:center;justify-content:center;z-index:10}
+#overlay.show{display:flex}
+.box{background:#1b2634;border:1px solid #2b3a4d;border-radius:14px;padding:30px 34px;text-align:center;max-width:440px}
+.box h2{color:#f2c94c;font-size:28px;letter-spacing:1px;margin-top:0}
+.box p{color:#93a3b5;line-height:1.5}
+@media(max-width:980px){main{grid-template-columns:1fr}aside{order:2}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>TOWER DEFENSE</h1>
+    <span class="stat">Money<b id="money">$120</b></span>
+    <span class="stat">Lives<b id="lives">20</b></span>
+    <span class="stat">Wave<b id="wave">L1 W0/5</b></span>
+    <span class="stat">Kills<b id="kills">0</b></span>
+    <span class="spacer"></span>
+    <button id="speedBtn">Speed 1x</button>
+    <button id="waveBtn">Start wave 1</button>
+  </header>
+  <main>
+    <div class="boardWrap"><canvas id="game" width="1280" height="800"></canvas></div>
+    <aside>
+      <h2>BUILD</h2>
+      <div id="buildList"></div>
+      <h2>TOWER</h2>
+      <div class="panel" id="towerPanel">Select a tower on the map to promote or sell it.</div>
+      <p class="note">Pick a weapon, then click an open tile to build it. Click a placed tower to promote it (up to 3 times) or sell it. Right-click or Esc cancels placement. Keys 1/2/3 select weapons.</p>
+    </aside>
+  </main>
+</div>
+<div id="overlay"><div class="box">
+  <h2 id="ovTitle">Level complete</h2><p id="ovText"></p><button id="ovBtn">Next level</button>
+</div></div>
+<script>
+"use strict";
+const COLS=16,ROWS=10,TILE=80,W=1280,H=800;
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+const ROMAN=['I','II','III','IV'];
+
+const TOWERS={
+  cannon:{name:'Cannon',desc:'Balanced damage',color:'#f5a623',cost:50,dmg:20,range:105,rate:1.11,proj:420,promo:[45,65,90]},
+  frost:{name:'Frost',desc:'Slows enemies down',color:'#4fc3f7',cost:60,dmg:6,range:95,rate:1.0,proj:380,promo:[50,70,95],slow:.40,slowDur:1.5},
+  sniper:{name:'Sniper',desc:'Long range, big hits',color:'#ef5b6b',cost:90,dmg:80,range:220,rate:.5,proj:950,promo:[75,105,140]}
+};
+const ENEMIES={
+  normal:{hp:32,speed:78,r:13,color:'#ff6b4a',reward:5,lives:1},
+  fast:{hp:22,speed:128,r:10,color:'#ffb03a',reward:4,lives:1},
+  tank:{hp:165,speed:46,r:19,color:'#c44b5e',reward:12,lives:3}
+};
+// waves: [normal, fast, tank] per wave
+const LEVELS=[
+  {name:'Level 1',paths:[[[-1,1],[14,1],[14,6],[2,6],[2,9],[16,9]]],waves:[[8,0,0],[12,0,0],[10,4,0],[12,6,0],[10,6,2]]},
+  {name:'Level 2',paths:[[[-1,1],[13,1],[13,3],[3,3],[3,7],[13,7],[13,9],[16,9]]],waves:[[10,0,0],[12,4,0],[12,8,1],[14,8,3],[16,10,4]]},
+  {name:'Level 3',paths:[[[-1,1],[11,1],[11,4],[16,4]],[[4,-1],[4,4],[16,4]],[[12,10],[12,7],[7,7],[7,4],[16,4]]],waves:[[12,4,0],[14,6,2],[16,10,4],[18,12,6],[20,14,8]]}
+];
+
+let state;
+function freshState(){return {money:120,lives:20,kills:0,level:0,wave:0,speed:1,active:false,
+  towers:[],enemies:[],projectiles:[],particles:[],floaters:[],spawnQueue:[],spawnT:0,
+  build:null,tower:null,hover:null,pathTiles:new Set(),paths:[],entryMoney:120,entryLives:20};}
+state=freshState();
+
+const tileKey=(x,y)=>x+','+y;
+const center=t=>[t[0]*TILE+TILE/2,t[1]*TILE+TILE/2];
+
+function buildPaths(){
+  state.pathTiles=new Set();state.paths=[];
+  for(const raw of LEVELS[state.level].paths){
+    const pts=raw.map(center);
+    const cum=[0];let len=0;
+    for(let i=1;i<pts.length;i++){len+=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);cum.push(len);}
+    // mark tiles along each segment
+    for(let i=1;i<raw.length;i++){
+      const [x1,y1]=raw[i-1],[x2,y2]=raw[i];
+      const dx=Math.sign(x2-x1),dy=Math.sign(y2-y1),steps=Math.max(Math.abs(x2-x1),Math.abs(y2-y1));
+      for(let s=0;s<=steps;s++){
+        const x=Math.max(0,Math.min(COLS-1,x1+dx*s)),y=Math.max(0,Math.min(ROWS-1,y1+dy*s));
+        state.pathTiles.add(tileKey(x,y));
+      }
+    }
+    state.paths.push({pts,cum,len,entry:raw[0]});
+  }
+}
+function loadLevel(idx,carry){
+  if(!carry){state.money=120;state.lives=20;state.kills=0;}
+  state.level=idx;state.wave=0;state.active=false;
+  state.towers=[];state.enemies=[];state.projectiles=[];state.particles=[];state.floaters=[];state.spawnQueue=[];
+  state.build=null;state.tower=null;state._spawnCount=0;state.entryMoney=state.money;state.entryLives=state.lives;
+  buildPaths();refreshHUD();
+}
+function makeWave(){
+  const [n,f,t]=LEVELS[state.level].waves[state.wave-1];
+  const list=[];
+  for(let i=0;i<n;i++)list.push('normal');
+  for(let i=0;i<f;i++)list.push('fast');
+  for(let i=0;i<t;i++)list.push('tank');
+  // deterministic shuffle (LCG seeded by level/wave)
+  let seed=state.level*1000+state.wave*37+11;
+  const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;};
+  for(let i=list.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[list[i],list[j]]=[list[j],list[i]];}
+  state.spawnQueue=list.map(type=>type);
+  state.spawnT=0.4;
+}
+function startWave(){
+  if(state.active||state.wave>=5||state.lives<=0)return;
+  state.wave++;state.active=true;makeWave();refreshHUD();
+}
+function enemyAt(path,dist){
+  let i=1;while(i<path.cum.length&&path.cum[i]<dist)i++;
+  const p0=path.pts[i-1],p1=path.pts[i]||p0,seg=(path.cum[i]-path.cum[i-1])||1;
+  const f=Math.min(1,Math.max(0,(dist-path.cum[i-1])/seg));
+  return [p0[0]+(p1[0]-p0[0])*f,p0[1]+(p1[1]-p0[1])*f];
+}
+function spawnEnemy(type){
+  const pi=state.enemies.length? (state.enemies.length%state.paths.length) : 0;
+  // round-robin by spawn count for multi-gate levels
+  const idx=state._spawnCount=(state._spawnCount||0)+1;
+  const path=state.paths[(idx-1)%state.paths.length];
+  const base=ENEMIES[type];
+  const hpMul=(1+.32*(state.wave-1))*(1+.45*state.level);
+  const [x,y]=path.pts[0];
+  state.enemies.push({type,...base,hp:Math.round(base.hp*hpMul),maxHp:Math.round(base.hp*hpMul),
+    path,dist:0,x,y,slow:0,slowUntil:0,dead:false});
+}
+function towerStats(t){
+  const d=TOWERS[t.type];let dmg=d.dmg,range=d.range,rate=d.rate,slow=d.slow||0;
+  for(let i=0;i<t.tier;i++){
+    dmg*= (t.type==='sniper'?1.7:t.type==='frost'?1.6:1.5);
+    range+= (t.type==='sniper'?25:t.type==='frost'?12:15);
+    rate*= (t.type==='sniper'?1.08:1.1);
+    if(t.type==='frost')slow=Math.min(.65,slow+.08);
+  }
+  return {dmg:Math.round(dmg),range,rate,slow,slowDur:d.slowDur||0};
+}
+function fire(t,target){
+  const s=towerStats(t),d=TOWERS[t.type];
+  state.projectiles.push({x:t.x,y:t.y,target,dmg:s.dmg,slow:s.slow,slowDur:s.slowDur,
+    speed:d.proj,color:d.color,angle:t.angle});
+}
+function burst(x,y,color,n=10){
+  for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,v=40+Math.random()*90;
+    state.particles.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:.5+Math.random()*.3,max:.8,color});}
+}
+function addFloater(x,y,text,color='#f2c94c'){state.floaters.push({x,y,text,color,life:1.1});}
+
+function update(dt){
+  dt*=state.speed;
+  // spawning
+  if(state.active&&state.spawnQueue.length){
+    state.spawnT-=dt;
+    if(state.spawnT<=0){spawnEnemy(state.spawnQueue.shift());
+      state.spawnT=Math.max(.45,.85-.06*state.wave);}
+  }
+  // enemies
+  for(const e of state.enemies){
+    if(e.dead)continue;
+    const slowed=performance.now()/1000<e.slowUntil;
+    e.dist+=e.speed*(slowed?1-e.slow:1)*dt;
+    if(e.dist>=e.path.len){
+      e.dead=true;state.lives-=e.lives;burst(e.x,e.y,'#ef4444',14);refreshHUD();
+      if(state.lives<=0){state.lives=0;state.active=false;showOverlay('Game over',
+        `The base fell on ${LEVELS[state.level].name}, wave ${state.wave}.`,
+        'Retry level',()=>{state.money=state.entryMoney;state.lives=state.entryLives;loadLevel(state.level,false);});}
+      continue;
+    }
+    [e.x,e.y]=enemyAt(e.path,e.dist);
+  }
+  state.enemies=state.enemies.filter(e=>!e.dead);
+  // towers
+  for(const t of state.towers){
+    t.cd-=dt;const s=towerStats(t);let best=null;
+    for(const e of state.enemies){
+      if(Math.hypot(e.x-t.x,e.y-t.y)<=s.range&&(!best||e.dist>best.dist))best=e;
+    }
+    if(best){t.angle=Math.atan2(best.y-t.y,best.x-t.x);
+      if(t.cd<=0){fire(t,best);t.cd=1/s.rate;}}
+  }
+  // projectiles
+  for(const p of state.projectiles){
+    if(!p.target||p.target.dead||!state.enemies.includes(p.target)){p.done=true;continue;}
+    const dx=p.target.x-p.x,dy=p.target.y-p.y,d=Math.hypot(dx,dy);
+    if(d<=p.target.r+5){
+      const e=p.target;e.hp-=p.dmg;
+      if(p.slow){e.slow=p.slow;e.slowUntil=performance.now()/1000+p.slowDur;}
+      burst(e.x,e.y,p.color,5);p.done=true;
+      if(e.hp<=0&&!e.dead){e.dead=true;state.kills++;state.money+=e.reward;
+        addFloater(e.x,e.y-22,'+$'+e.reward);burst(e.x,e.y,e.color,12);}
+    }else{p.x+=dx/d*p.speed*dt;p.y+=dy/d*p.speed*dt;p.angle=Math.atan2(dy,dx);}
+  }
+  state.projectiles=state.projectiles.filter(p=>!p.done);
+  state.enemies=state.enemies.filter(e=>!e.dead);
+  for(const p of state.particles){p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;}
+  state.particles=state.particles.filter(p=>p.life>0);
+  for(const f of state.floaters){f.life-=dt;f.y-=34*dt;}
+  state.floaters=state.floaters.filter(f=>f.life>0);
+  // wave clear
+  if(state.active&&!state.spawnQueue.length&&!state.enemies.length&&state.lives>0){
+    state.active=false;const bonus=20+state.wave*5;state.money+=bonus;
+    if(state.wave>=5){
+      if(state.level>=LEVELS.length-1){
+        showOverlay('Victory!','All 3 levels cleared. The base held through every wave.','Play again',()=>loadLevel(0,false));
+      }else{
+        showOverlay('Level complete',`${LEVELS[state.level].name} cleared! Bonus +$${bonus}. Money and lives carry over; towers are cleared.`,
+          'Next level',()=>loadLevel(state.level+1,true));
+      }
+    }
+    refreshHUD();
+  }
+}
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(state.lives<=0||(!state.active&&!state.enemies.length&&!state.projectiles.length)){
+    // still animate particles/floaters
+    for(const p of state.particles){p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;}
+    state.particles=state.particles.filter(p=>p.life>0);
+    for(const f of state.floaters){f.life-=dt;f.y-=34*dt;}
+    state.floaters=state.floaters.filter(f=>f.life>0);
+  }else update(dt);
+  draw();requestAnimationFrame(loop);
+}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    ctx.fillStyle=(x+y)%2?'#141c28':'#16202e';ctx.fillRect(x*TILE,y*TILE,TILE,TILE);
+    ctx.strokeStyle='rgba(255,255,255,.03)';ctx.strokeRect(x*TILE+.5,y*TILE+.5,TILE,TILE);
+  }
+  // path tiles
+  for(const k of state.pathTiles){const [x,y]=k.split(',').map(Number);
+    ctx.fillStyle='#4b3b23';ctx.fillRect(x*TILE,y*TILE,TILE,TILE);
+    ctx.strokeStyle='rgba(0,0,0,.25)';ctx.strokeRect(x*TILE+.5,y*TILE+.5,TILE,TILE);}
+  // dashed centerlines
+  ctx.strokeStyle='rgba(214,196,150,.45)';ctx.lineWidth=4;ctx.setLineDash([12,14]);
+  for(const p of state.paths){ctx.beginPath();p.pts.forEach((pt,i)=>i?ctx.lineTo(pt[0],pt[1]):ctx.moveTo(pt[0],pt[1]));ctx.stroke();}
+  ctx.setLineDash([]);
+  // gates
+  for(const p of state.paths){
+    const [ex,ey]=p.entry;let ax,ay,ang;
+    if(ex<0){ax=10;ay=ey*TILE+40;ang=0;}else if(ey<0){ax=ex*TILE+40;ay=10;ang=Math.PI/2;}
+    else{ax=ex*TILE+40;ay=H-10;ang=-Math.PI/2;}
+    ctx.save();ctx.translate(ax,ay);ctx.rotate(ang);ctx.fillStyle='#7ee2a0';
+    ctx.beginPath();ctx.moveTo(16,0);ctx.lineTo(-10,-10);ctx.lineTo(-10,10);ctx.closePath();ctx.fill();ctx.restore();
+  }
+  // base (last tile of first path's end)
+  const endPt=state.paths[0].pts[state.paths[0].pts.length-1];
+  const bx=Math.floor(endPt[0]/TILE)*TILE,by=Math.floor(endPt[1]/TILE)*TILE;
+  ctx.strokeStyle='#34d399';ctx.lineWidth=3;ctx.strokeRect(bx+4,by+4,TILE-8,TILE-8);
+  ctx.fillStyle='#7ee2a0';ctx.beginPath();ctx.arc(bx+40,by+40,10,0,7);ctx.fill();
+  // range preview: selected tower or build ghost
+  const showRange=(x,y,r)=>{ctx.strokeStyle='rgba(242,201,76,.55)';ctx.setLineDash([8,8]);
+    ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.stroke();ctx.setLineDash([]);};
+  if(state.tower)showRange(state.tower.x,state.tower.y,towerStats(state.tower).range);
+  // hover ghost
+  if(state.build&&state.hover){
+    const [tx,ty]=state.hover,x=tx*TILE+40,y=ty*TILE+40,ok=canBuild(tx,ty);
+    ctx.fillStyle=ok?'rgba(126,226,160,.18)':'rgba(239,68,68,.18)';
+    ctx.fillRect(tx*TILE,ty*TILE,TILE,TILE);
+    ctx.strokeStyle=ok?'#7ee2a0':'#ef4444';ctx.lineWidth=2;ctx.strokeRect(tx*TILE+3,ty*TILE+3,TILE-6,TILE-6);
+    ctx.globalAlpha=.6;ctx.fillStyle=TOWERS[state.build].color;
+    ctx.beginPath();ctx.arc(x,y,18,0,7);ctx.fill();ctx.globalAlpha=1;
+    showRange(x,y,TOWERS[state.build].range);
+  }
+  // towers
+  for(const t of state.towers){
+    const d=TOWERS[t.type];
+    if(state.tower===t){ctx.strokeStyle='#f2c94c';ctx.lineWidth=3;ctx.strokeRect(t.x-38,t.y-38,76,76);}
+    ctx.fillStyle='#243449';ctx.fillRect(t.x-34,t.y-34,68,68);
+    ctx.strokeStyle='#3d5878';ctx.strokeRect(t.x-34.5,t.y-34.5,68,68);
+    ctx.strokeStyle=d.color;ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(t.x,t.y);
+    ctx.lineTo(t.x+Math.cos(t.angle)*24,t.y+Math.sin(t.angle)*24);ctx.stroke();
+    ctx.fillStyle=d.color;ctx.beginPath();ctx.arc(t.x,t.y,18,0,7);ctx.fill();
+    ctx.fillStyle='#16202e';ctx.beginPath();ctx.arc(t.x,t.y,8,0,7);ctx.fill();
+    ctx.fillStyle='#dbe4ee';ctx.font='bold 12px sans-serif';ctx.textAlign='center';
+    ctx.fillText(ROMAN[t.tier],t.x,t.y+44);
+  }
+  // enemies
+  for(const e of state.enemies){
+    ctx.fillStyle=e.color;ctx.beginPath();ctx.arc(e.x,e.y,e.r,0,7);ctx.fill();
+    ctx.strokeStyle='rgba(0,0,0,.4)';ctx.stroke();
+    if(performance.now()/1000<e.slowUntil){ctx.strokeStyle='#a5e8ff';ctx.lineWidth=3;
+      ctx.beginPath();ctx.arc(e.x,e.y,e.r+3,0,7);ctx.stroke();}
+    const w=e.r*2,h=5;ctx.fillStyle='#111827';ctx.fillRect(e.x-w/2,e.y-e.r-11,w,h);
+    ctx.fillStyle=e.hp/e.maxHp>.5?'#4ade80':e.hp/e.maxHp>.25?'#facc15':'#ef4444';
+    ctx.fillRect(e.x-w/2,e.y-e.r-11,w*Math.max(0,e.hp/e.maxHp),h);
+  }
+  // projectiles
+  for(const p of state.projectiles){
+    if(p.speed>700){ctx.strokeStyle=p.color;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(p.x-Math.cos(p.angle)*22,p.y-Math.sin(p.angle)*22);ctx.lineTo(p.x,p.y);ctx.stroke();}
+    ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,5,0,7);ctx.fill();
+  }
+  for(const p of state.particles){ctx.globalAlpha=Math.max(0,p.life/p.max);ctx.fillStyle=p.color;
+    ctx.fillRect(p.x-2.5,p.y-2.5,5,5);}
+  ctx.globalAlpha=1;ctx.fillStyle='#f2c94c';ctx.font='bold 16px sans-serif';ctx.textAlign='center';
+  for(const f of state.floaters){ctx.globalAlpha=Math.min(1,f.life);ctx.fillText(f.text,f.x,f.y);}
+  ctx.globalAlpha=1;
+}
+function tileAt(e){
+  const r=canvas.getBoundingClientRect();
+  const x=Math.floor((e.clientX-r.left)/r.width*COLS),y=Math.floor((e.clientY-r.top)/r.height*ROWS);
+  return (x>=0&&x<COLS&&y>=0&&y<ROWS)?[x,y]:null;
+}
+function canBuild(x,y){
+  return !state.pathTiles.has(tileKey(x,y))&&!state.towers.some(t=>t.tx===x&&t.ty===y);
+}
+canvas.addEventListener('mousemove',e=>{state.hover=tileAt(e);});
+canvas.addEventListener('mouseleave',()=>state.hover=null);
+canvas.addEventListener('contextmenu',e=>{e.preventDefault();state.build=null;state.tower=null;refreshHUD();});
+canvas.addEventListener('click',e=>{
+  const t=tileAt(e);if(!t)return;const [x,y]=t;
+  const existing=state.towers.find(tw=>tw.tx===x&&tw.ty===y);
+  if(existing){state.tower=existing;state.build=null;refreshHUD();return;}
+  if(state.build&&canBuild(x,y)){
+    const d=TOWERS[state.build];
+    if(state.money>=d.cost){state.money-=d.cost;
+      state.towers.push({type:state.build,tx:x,ty:y,x:x*TILE+40,y:y*TILE+40,angle:-Math.PI/2,cd:0,tier:0,invested:d.cost});
+      if(state.money<d.cost)state.build=null;
+    }
+  }else if(state.build){state.build=null;}
+  refreshHUD();
+});
+addEventListener('keydown',e=>{
+  const map={'1':'cannon','2':'frost','3':'sniper'};
+  if(map[e.key]){state.build=state.build===map[e.key]?null:map[e.key];state.tower=null;refreshHUD();}
+  if(e.key==='Escape'){state.build=null;state.tower=null;refreshHUD();}
+});
+function buildCards(){
+  const list=$('buildList');list.innerHTML='';
+  Object.entries(TOWERS).forEach(([key,d],i)=>{
+    const b=document.createElement('button');b.className='card';b.dataset.type=key;
+    b.innerHTML=`<span class="dot" style="background:${d.color}"></span>
+      <span><span class="nm">${d.name}</span><br><span class="ds">${d.desc}</span></span>
+      <span class="pr">$${d.cost}</span>`;
+    b.onclick=()=>{state.build=state.build===key?null:key;state.tower=null;refreshHUD();};
+    list.appendChild(b);
+  });
+}
+function refreshHUD(){
+  $('money').textContent='$'+state.money;$('lives').textContent=state.lives;
+  $('wave').textContent=`L${state.level+1} W${state.wave}/5`;$('kills').textContent=state.kills;
+  $('speedBtn').textContent=`Speed ${state.speed}x`;
+  const wb=$('waveBtn');
+  if(state.active){wb.disabled=true;wb.textContent=`Wave ${state.wave} in progress`;}
+  else if(state.wave>=5){wb.disabled=true;wb.textContent='Level complete';}
+  else{wb.disabled=false;wb.textContent=`Start wave ${state.wave+1}`;}
+  document.querySelectorAll('.card').forEach(c=>{
+    c.classList.toggle('selected',state.build===c.dataset.type);
+    c.classList.toggle('unaffordable',state.money<TOWERS[c.dataset.type].cost);
+  });
+  const p=$('towerPanel'),t=state.tower;
+  if(!t){p.innerHTML='Select a tower on the map to promote or sell it.';return;}
+  const d=TOWERS[t.type],s=towerStats(t),maxed=t.tier>=3;
+  const sell=Math.floor(t.invested*.6);
+  p.innerHTML=`<h3 style="color:${d.color}">${d.name} ${ROMAN[t.tier]}</h3>
+    <div class="row"><span>Damage</span><b>${s.dmg}</b></div>
+    <div class="row"><span>Range</span><b>${s.range}</b></div>
+    <div class="row"><span>Fire rate</span><b>${s.rate.toFixed(2)}/s</b></div>
+    ${t.type==='frost'?`<div class="row"><span>Slow</span><b>${Math.round(s.slow*100)}%</b></div>`:''}
+    <div class="row"><span>Promotions</span><b>${t.tier} / 3</b></div>
+    <button class="action" id="promoBtn" ${maxed?'disabled':''}>${maxed?'Fully promoted':`Promote to ${ROMAN[t.tier+1]} — $${d.promo[t.tier]}`}</button>
+    <button class="action" id="sellBtn">Sell for $${sell}</button>`;
+  if(!maxed)$('promoBtn').onclick=()=>{
+    const cost=d.promo[t.tier];
+    if(state.money>=cost){state.money-=cost;t.tier++;t.invested+=cost;refreshHUD();}
+  };
+  $('sellBtn').onclick=()=>{state.money+=sell;state.towers=state.towers.filter(x=>x!==t);state.tower=null;refreshHUD();};
+}
+function showOverlay(title,text,btn,fn){
+  $('ovTitle').textContent=title;$('ovText').textContent=text;
+  const b=$('ovBtn');b.textContent=btn;b.onclick=()=>{$('overlay').classList.remove('show');fn();};
+  $('overlay').classList.add('show');
+}
+$('waveBtn').onclick=startWave;
+$('speedBtn').onclick=()=>{state.speed=state.speed%3+1;refreshHUD();};
+buildCards();loadLevel(0,false);requestAnimationFrame(loop);
+</script>
+</body>
+</html>
